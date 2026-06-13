@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Crypto Pro Signals v1.2 - LONG/SHORT + Funding</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Bebas+Neue&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0e14; --panel: #11171f; --border: #1f2a3a;
+    --long: #00ff9d; --short: #ff3b6e; --accent: #00d4ff; --elite: #ffd700;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: #e0f0ff; font-family: 'DM Sans', sans-serif; min-height: 100vh; }
+  .header { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; background: rgba(17,23,31,0.98); border-bottom: 1px solid var(--border); }
+  .logo { font-family: 'Bebas Neue', sans-serif; font-size: 26px; letter-spacing: 2px; color: var(--accent); }
+  .controls { padding: 12px 24px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: var(--panel); border-bottom: 1px solid var(--border); }
+  .btn { font-family: 'Space Mono', monospace; padding: 12px 20px; border: none; border-radius: 6px; cursor: pointer; font-weight: 700; font-size: 14px; }
+  .btn-scan { background: var(--elite); color: #000; }
+  .btn-scan:disabled { background: #555; color: #aaa; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; padding: 20px; }
+  .card { background: var(--panel); padding: 18px; border-radius: 12px; border: 1px solid var(--border); }
+  .sym { font-size: 26px; font-weight: 700; }
+  .direction { font-size: 32px; font-weight: 900; margin: 8px 0; letter-spacing: 2px; }
+  .long { color: var(--long); text-shadow: 0 0 10px var(--long); }
+  .short { color: var(--short); text-shadow: 0 0 10px var(--short); }
+  .signal { font-size: 14px; padding: 6px 14px; border-radius: 20px; display: inline-block; margin: 8px 0; font-weight: bold; background: rgba(255,255,255,0.1); }
+  .funding { font-size: 13px; margin-top: 8px; padding: 4px 10px; border-radius: 6px; display: inline-block; }
+  .positive { background: rgba(0,255,157,0.15); color: var(--long); }
+  .negative { background: rgba(255,59,110,0.15); color: var(--short); }
+  .empty { grid-column: 1/-1; text-align: center; padding: 100px 20px; color: #64748b; font-size: 18px; }
+  .footer { padding: 16px; text-align: center; font-size: 12px; color: #64748b; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<div class="header">
+  <div class="logo">CRYPTO PRO SIGNALS</div>
+  <div style="color:var(--elite);font-size:14px;">v1.2 • LONG/SHORT + Funding Rate</div>
+</div>
+
+<div class="controls">
+  <button class="btn btn-scan" id="scanBtn" onclick="scanAll()">⚡ ESCANEAR MERCADO</button>
+  <button class="btn" style="background:transparent;border:2px solid var(--accent);color:var(--accent);" onclick="toggleAuto()">AUTO SCAN</button>
+</div>
+
+<div class="grid" id="grid">
+  <div class="empty">Pulsa ESCANEAR para buscar señales claras con LONG / SHORT y Funding Rate</div>
+</div>
+
+<div class="footer">
+  Binance 15m • EMA Momentum + RSI Volume + Breakout Zones • Funding en vivo
+</div>
+
+<script>
+const PAIRS = ['BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT','XRPUSDT','DOGEUSDT','ADAUSDT','AVAXUSDT','SUIUSDT','WIFUSDT','TONUSDT','FLOKIUSDT','PEPEUSDT','HBARUSDT','LINKUSDT','NEARUSDT'];
+
+let autoInterval = null;
+
+async function scanAll() {
+  const btn = document.getElementById('scanBtn');
+  const grid = document.getElementById('grid');
+  
+  btn.disabled = true;
+  btn.textContent = '⏳ ESCANEANDO...';
+  grid.innerHTML = '<div class="empty">Buscando señales fuertes + Funding Rate...</div>';
+
+  const results = [];
+
+  for (let sym of PAIRS) {
+    try {
+      const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=15m&limit=120`);
+      if (!res.ok) continue;
+      const data = await res.json();
+      
+      const closes = data.map(c => parseFloat(c[4]));
+      const highs = data.map(c => parseFloat(c[2]));
+      const lows = data.map(c => parseFloat(c[3]));
+      const volumes = data.map(c => parseFloat(c[5]));
+
+      const signal = analyzeProSignals(closes, highs, lows, volumes, sym);
+      
+      let funding = 0;
+      try {
+        const fRes = await fetch(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${sym}`);
+        if (fRes.ok) {
+          const fData = await fRes.json();
+          funding = parseFloat(fData.lastFundingRate) * 10000;
+        }
+      } catch(e) {}
+
+      if (signal) {
+        results.push({symbol: sym, funding: parseFloat(funding.toFixed(3)), ...signal});
+      }
+    } catch(e) {}
+    
+    await new Promise(r => setTimeout(r, 70));
+  }
+
+  if (results.length === 0) {
+    grid.innerHTML = '<div class="empty">No hay señales fuertes en este momento.<br>Inténtalo de nuevo más tarde.</div>';
+  } else {
+    grid.innerHTML = results.map(r => createCard(r)).join('');
+  }
+
+  btn.disabled = false;
+  btn.textContent = '⚡ ESCANEAR MERCADO';
+}
+
+function analyzeProSignals(closes, highs, lows, volumes, sym) {
+  const p = closes[closes.length-1];
+  const e9 = ema(closes, 9);
+  const e21 = ema(closes, 21);
+  const rsi = calculateRSI(closes);
+  const avgVol = volumes.slice(-25, -1).reduce((a,b) => a + b, 0) / 24 || 1;
+  const volRatio = volumes[volumes.length-1] / avgVol;
+
+  let score = 0;
+  let mainSignal = "";
+  let dir = "";
+
+  if (e9 && e21) {
+    if (e9 > e21 && closes[closes.length-2] <= e21) { 
+      score += 3; mainSignal = "EMA Crossover"; dir = "LONG"; 
+    } else if (e9 < e21 && closes[closes.length-2] >= e21) { 
+      score += 3; mainSignal = "EMA Crossover"; dir = "SHORT"; 
+    }
+  }
+
+  if (rsi < 33 && volRatio > 1.65) { score += 3; if (!dir) dir = "LONG"; }
+  if (rsi > 67 && volRatio > 1.65) { score += 3; if (!dir) dir = "SHORT"; }
+
+  const recentHigh = Math.max(...highs.slice(-20));
+  const recentLow = Math.min(...lows.slice(-20));
+  if (p > recentHigh * 0.997 && volRatio > 1.5) { score += 2; if (!dir) dir = "LONG"; }
+  if (p < recentLow * 1.003 && volRatio > 1.5) { score += 2; if (!dir) dir = "SHORT"; }
+
+  if (score < 4 || !dir) return null;
+
+  return { dir, score, mainSignal: mainSignal || "Momentum", vol: volRatio.toFixed(1), rsi: rsi.toFixed(1), price: p };
+}
+
+function ema(data, period) {
+  if (data.length < period) return null;
+  let k = 2 / (period + 1);
+  let emaVal = data.slice(0, period).reduce((a,b)=>a+b,0) / period;
+  for (let i = period; i < data.length; i++) {
+    emaVal = data[i] * k + emaVal * (1 - k);
+  }
+  return emaVal;
+}
+
+function calculateRSI(closes, period = 14) {
+  let gains = 0, losses = 0;
+  for (let i = closes.length - period; i < closes.length; i++) {
+    const change = closes[i] - closes[i-1];
+    if (change > 0) gains += change; else losses -= change;
+  }
+  const avgGain = gains / period;
+  const avgLoss = losses / period || 0.0001;
+  return 100 - (100 / (1 + avgGain/avgLoss));
+}
+
+function createCard(s) {
+  const colorClass = s.dir === "LONG" ? "long" : "short";
+  const fundClass = s.funding > 0 ? "positive" : "negative";
+  return `
+    <div class="card">
+      <div class="sym">${s.symbol.replace('USDT','')}</div>
+      <div class="direction \( {colorClass}"> \){s.dir}</div>
+      <div class="signal">${s.mainSignal} • Score ${s.score}/8</div>
+      <div style="font-size:15px;margin:10px 0;">
+        Precio: <b>$${parseFloat(s.price).toFixed(4)}</b><br>
+        RSI: ${s.rsi} | Vol: ${s.vol}x
+      </div>
+      <div class="funding ${fundClass}">
+        Funding Rate: ${s.funding}% ${s.funding > 0 ? '📈' : '📉'}
+      </div>
+      <a href="https://www.tradingview.com/chart/?symbol=BINANCE:${s.symbol}" target="_blank" style="color:var(--accent);display:block;margin-top:12px;font-size:13px;">
+        → Abrir en TradingView
+      </a>
+    </div>`;
+}
+
+function toggleAuto() {
+  if (autoInterval) {
+    clearInterval(autoInterval);
+    autoInterval = null;
+    alert("✅ Auto Scan detenido");
+  } else {
+    autoInterval = setInterval(scanAll, 150000);
+    alert("✅ Auto Scan activado (cada 2.5 minutos)");
+    scanAll();
+  }
+}
+</script>
+</body>
+</html>
